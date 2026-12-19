@@ -1,0 +1,21 @@
+{
+  "name": "atreeni-factory",
+  "version": "1.0.0",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "web-push": "^4.0.0"
+  },
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "sql.js": "^1.17.0"
+  },
+  "engines": {
+    "node": ">=22.16"
+  },
+  "private": true
+}

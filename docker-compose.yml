@@ -1,0 +1,21 @@
+services:
+  atreeni:
+    build: .
+    restart: unless-stopped
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?set a password of 8+ characters}
+      APP_TZ: Asia/Damascus
+      PUSH_CONTACT: ${PUSH_CONTACT:-mailto:admin@example.com}
+      RATE_API_URL: ${RATE_API_URL:-}
+      RATE_API_KEY: ${RATE_API_KEY:-}
+      RATE_API_HEADER: ${RATE_API_HEADER:-Authorization}
+      RATE_API_FIELD: ${RATE_API_FIELD:-rate}
+      RATE_MULTIPLIER: ${RATE_MULTIPLIER:-1}
+      RATE_EVERY_MINUTES: ${RATE_EVERY_MINUTES:-60}
+      DEMO: ${DEMO:-0}
+    volumes:
+      - atreeni-data:/data
+    expose:
+      - "3000"
+volumes:
+  atreeni-data:
