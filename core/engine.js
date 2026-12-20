@@ -2,7 +2,7 @@ import { SCHEMA, COLUMNS, DROPPED, START_CATEGORIES } from './schema.js';
 
 export class AppError extends Error { constructor(message, status = 400) { super(message); this.status = status; } }
 export const ASSET_STATES = ['شغّال', 'بالتصليح', 'طلع من الخدمة'];
-const DEFAULTS = { shop_name: 'Atreeni Factory', owner: 'جوزيف عطريني', phone: '0999452687', address: 'حلب', invoice_footer: 'شكراً لتعاملكم معنا', opening_cash: '0', opening_cash_usd: '0', rate_mode: 'auto', stages: 'جديدة|قص|خياطة|أمبلاج|تسلّمت', notify_hour: '9', notify_off: '',
+const DEFAULTS = { shop_name: 'Atreeni Factory', owner: 'جوزيف عتريني', phone: '0999452687', address: 'حلب', invoice_footer: 'شكراً لتعاملكم معنا', opening_cash: '0', opening_cash_usd: '0', rate_mode: 'auto', stages: 'جديدة|قص|خياطة|أمبلاج|تسلّمت', notify_hour: '9', notify_off: '',
   reminder_text: 'مرحبا {الاسم}، معك {الورشة}. تذكير لطيف إنه باقي على حسابك {المبلغ}. بأي وقت بيناسبك تمر تسكّرها؟ شكراً إلك.' };
 
 export const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
