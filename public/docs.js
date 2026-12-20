@@ -1,5 +1,6 @@
 // Branded A4 pages drawn on a canvas, so they look the same on every phone, then wrapped in a PDF to share on WhatsApp.
 import { amountInWords } from './amount-words.js';
+import { docTitle, clothText } from './cost.js';
 const W = 1240, H = 1754, M = 80, INK = '#14181b', TAPE = '#f4c20d', GREY = '#58646b', LINE = '#dce2e4';
 const F = 'Plex, sans-serif', n = (x) => Math.round(x).toLocaleString('en-US'), dt = (d) => d.split('-').reverse().join('/');
 const qtyf = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -95,4 +96,29 @@ export function toPdf(pages) {
   pages.forEach((c, i) => { const a = 3 + i * 3, j = Uint8Array.from(atob(c.toDataURL('image/jpeg', .92).split(',')[1]), (x) => x.charCodeAt(0)), s = 'q 595.28 0 0 841.89 0 0 cm /I Do Q';
     obj(a, () => put(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</I ${a + 1} 0 R>>>>/Contents ${a + 2} 0 R>>`)); obj(a + 1, () => { put(`<</Type/XObject/Subtype/Image/Width ${W}/Height ${H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.length}>>stream\n`); put(j); put('\nendstream'); }); obj(a + 2, () => put(`<</Length ${s.length}>>stream\n${s}\nendstream`)); });
   const x = len, k = off.length; put(`xref\n0 ${k}\n0000000000 65535 f \n` + off.slice(1).map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<</Size ${k}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`); return new Blob(parts, { type: 'application/pdf' });
+}
+// Cost sheets: for the owner (every cost and the profit) or for the customer (only prices). list: results of costOf.
+const U = (v) => (v == null ? '' : `${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`);
+export async function costPages(list, shop, { client = false, today }) {
+  await ready(shop); const d = new Doc(shop, docTitle(client), [['التاريخ', dt(today)], ['عدد الموديلات', String(list.length)]]); d.y += 10;
+  const allRates = list.every((x) => x.rate), sum = (k) => list.reduce((s, x) => s + x[k], 0), sumU = (k) => (allRates ? list.reduce((s, x) => s + x.usd_of[k], 0) : null);
+  if (client) {
+    d.table([{ h: 'الموديل', x: W - M - 20, w: 330, b: 1 }, { h: 'العدد', x: 735, a: 'center' }, { h: 'سعر القطعة ل.س', x: 590, a: 'center' }, { h: 'سعر القطعة $', x: 430, a: 'center' }, { h: 'المجموع ل.س', x: M + 20, a: 'left', b: 1 }],
+      list.map((x) => [x.name, qtyf(x.pcs), n(x.price), U(x.usd_of.price), n(x.total_price)]));
+    d.total('المجموع', `${n(sum('total_price'))} ل.س`, true); if (allRates) d.total('بالدولار', U(sumU('total_price')), true);
+  } else {
+    d.table([{ h: 'الموديل', x: W - M - 20, w: 220, b: 1 }, { h: 'العدد', x: 860, a: 'center' }, { h: 'تكلفة القطعة', x: 730, a: 'center' }, { h: 'سعر البيع', x: 560, a: 'center' }, { h: 'سعر البيع $', x: 400, a: 'center' }, { h: 'ربح الكمية', x: M + 20, a: 'left', b: 1 }],
+      list.map((x) => [x.name, qtyf(x.pcs), n(x.cost), n(x.price), U(x.usd_of.price), n(x.total_profit)]));
+    d.total('مبيع الكمية كلها', `${n(sum('total_price'))} ل.س`); if (allRates) d.total('وبالدولار', U(sumU('total_price')));
+    d.total('ربح الكمية كلها', `${n(sum('total_profit'))} ل.س`, true); if (allRates) d.total('وبالدولار', U(sumU('total_profit')), true);
+    for (const x of list) {
+      d.y += 20; d.room(420); d.text(`${x.name}  (${qtyf(x.pcs)} قطعة)`, { w: 700, size: 32 }); d.y += 6;
+      const r = (label, v) => [label, n(v), U(x.rate ? v / x.rate : null)];
+      d.table([{ h: 'البند', x: W - M - 20, w: 560, b: 1, ar: 1 }, { h: 'للقطعة ل.س', x: 430, a: 'center' }, { h: 'للقطعة $', x: M + 20, a: 'left' }],
+        [r(clothText(x), x.cloth), ...x.parts.map((p) => r(p.name, p.syp)), r('تكلفة القطعة', x.cost), ['نسبة الربح', `${qtyf(x.margin)}%`, ''], r('ربح القطعة', x.profit)]);
+      d.total('سعر البيع المقترح', `${n(x.price)} ل.س`, true); if (x.rate) d.total('وبالدولار', U(x.usd_of.price), true);
+    }
+  }
+  const rates = [...new Set(list.filter((x) => x.rate).map((x) => n(x.rate)))]; d.y += 10; if (rates.length) d.text(`الدولار محسوب على سعر ${rates.join(' و ')} ل.س`, { c: GREY, size: 22 });
+  return d.done();
 }

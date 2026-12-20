@@ -36,17 +36,36 @@ async function push(n) {
 }
 // ---------- dollar price service. The key is read from the environment and only ever sent from here to that service.
 const R = { url: process.env.RATE_API_URL || '', key: process.env.RATE_API_KEY || '', header: process.env.RATE_API_HEADER || 'Authorization', field: process.env.RATE_API_FIELD || 'rate', times: Number(process.env.RATE_MULTIPLIER || 1), every: Math.max(5, Number(process.env.RATE_EVERY_MINUTES || 60)) * 6e4 };
-let nextRate = 0;
+let nextRate = 0, rateLast = null;
+const Why = (ar, en) => Object.assign(new Error(en), { ar });
+// what the owner sees on the rate page: why the last try worked or not. The key itself is never included.
+const rateStatus = () => { let host = ''; try { host = new URL(R.url).host; } catch { /* shown as not set */ } return { configured: !!R.url, host, field: R.field, header: R.header, has_key: !!R.key, multiplier: R.times, every_minutes: R.every / 6e4, last: rateLast }; };
 async function refreshRate() {
-  if (!R.url) throw new AppError('خدمة سعر الدولار مو مربوطة لسه. اكتب السعر بإيدك');
+  if (!R.url) throw new AppError('خدمة سعر الدولار مو مربوطة لسه: RATE_API_URL فاضي بـ Coolify. اكتب السعر بإيدك لهلق');
+  const at = clock().iso;
   try {
-    const u = new URL(R.url); if (u.protocol !== 'https:' && u.hostname !== 'localhost') throw new Error('RATE_API_URL must be https');
-    const r = await fetch(u, { headers: { Accept: 'application/json', ...(R.key ? { [R.header]: R.header.toLowerCase() === 'authorization' ? `Bearer ${R.key}` : R.key } : {}) }, redirect: 'error', signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const v = R.field.split('.').reduce((o, k) => o?.[k], await r.json()), num = Number(String(v ?? '').replace(/,/g, '')) * R.times;
-    if (!(num > 0)) throw new Error(`no number at "${R.field}"`);
-    const out = core.receiveRate(num); for (const n of out.notices) await push(n); log('rate', { rate: num, applied: out.applied }); return { applied: out.applied };
-  } catch (e) { log('rate_failed', { message: e.message }); throw new AppError('ما قدرنا نجيب سعر الدولار، ضلّينا على آخر سعر', 502); }
+    let u; try { u = new URL(R.url); } catch { throw Why('رابط الخدمة RATE_API_URL مو مكتوب صح', 'bad RATE_API_URL'); }
+    if (u.protocol !== 'https:' && u.hostname !== 'localhost') throw Why('رابط الخدمة لازم يبلش بـ https://', 'RATE_API_URL must be https');
+    let r; try { r = await fetch(u, { headers: { Accept: 'application/json', ...(R.key ? { [R.header]: R.header.toLowerCase() === 'authorization' ? `Bearer ${R.key}` : R.key } : {}) }, redirect: 'manual', signal: AbortSignal.timeout(15000) }); }
+    catch (e) { throw Why(e.name === 'TimeoutError' ? 'الخدمة ما ردّت خلال 15 ثانية' : `ما قدر السيرفر يوصل للخدمة (${u.host})`, e.message); }
+    if (r.status >= 300 && r.status < 400) throw Why(`الرابط عم يحوّل لرابط تاني${r.headers.get('location') ? `: ${r.headers.get('location')}` : ''}. حط الرابط النهائي بـ RATE_API_URL`, `redirect ${r.status}`);
+    if (r.status === 401 || r.status === 403) throw Why(`الخدمة رفضت المفتاح (${r.status}). تأكد من RATE_API_KEY، ومن RATE_API_HEADER (هلق: ${R.header})`, `HTTP ${r.status}`);
+    if (!r.ok) throw Why(`الخدمة ردّت بخطأ ${r.status}`, `HTTP ${r.status}`);
+    const body = await r.text(); let data, v;
+    try { data = JSON.parse(body); } catch { if (/^\s*"?[\d.,]+"?\s*$/.test(body)) v = body.replace(/"/g, ''); else throw Why(`الجواب مو JSON. أوله: ${body.slice(0, 80)}`, 'not json'); }
+    if (v === undefined) v = typeof data === 'number' || typeof data === 'string' ? data : R.field.split('.').reduce((o, k) => o?.[k], data);
+    const raw = Number(String(v ?? '').replace(/,/g, '')), num = raw * R.times;
+    if (!(raw > 0)) {
+      const keys = (o, p = '', d = 0) => (o && typeof o === 'object' && d < 3 ? Object.entries(o).flatMap(([k, x]) => (x && typeof x === 'object' ? keys(x, p + k + '.', d + 1) : [`${p}${k}=${String(x).slice(0, 20)}`])) : []);
+      throw Why(`ما لقينا رقم بمكان "${R.field}". هاد اللي إجا بالجواب: ${keys(data).slice(0, 12).join('، ') || body.slice(0, 80)}. حط المكان الصح بـ RATE_API_FIELD`, `no number at "${R.field}"`);
+    }
+    const out = core.receiveRate(num); for (const n of out.notices) await push(n); log('rate', { rate: num, applied: out.applied, reason: out.reason });
+    const msg = out.applied ? `وصل السعر ${num.toLocaleString('en-US')} وانحفظ` : out.reason === 'manual' ? `وصل السعر ${num.toLocaleString('en-US')} بس التحديث محطوط "بإيدي بس". غيّره لـ "لحاله من الإنترنت" واحفظ` : `وصل السعر ${num.toLocaleString('en-US')} بس بعيد أكتر من 25% عن المسجل ${out.last.toLocaleString('en-US')}. إذا صح، اكتبه بإيدك مرة. وإذا الخدمة بالليرة الجديدة حط RATE_MULTIPLIER = 100`;
+    rateLast = { at, ok: out.applied, rate: num, message: msg }; return { applied: out.applied, message: msg };
+  } catch (e) {
+    rateLast = { at, ok: false, message: e.ar || 'صار خطأ وما قدرنا نجيب السعر' }; log('rate_failed', { message: e.message });
+    throw new AppError(`ما وصل سعر الدولار: ${rateLast.message}`, 502);
+  }
 }
 async function tick() {
   if (R.url && Date.now() >= nextRate) { nextRate = Date.now() + R.every; await refreshRate().catch(() => {}); }
@@ -91,6 +110,7 @@ app.post('/api/push/subscribe', (req, res) => {
 });
 app.post('/api/push/test', async (req, res) => res.json(await push({ title: 'الإشعارات شغّالة', body: 'هيك رح توصلك التذكيرات', url: '#/notifications' })));
 app.post('/api/rate/refresh', async (req, res) => res.json(await refreshRate()));
+app.get('/api/rate/status', (req, res) => res.json(rateStatus()));
 app.get('/api/backup', async (req, res, next) => {
   const f = path.join(DATA, `download-${crypto.randomUUID()}.db`);
   try { await db.backup(f); const c = openDb(f); c.exec('PRAGMA journal_mode = DELETE; DROP TABLE secrets; DELETE FROM push_subs; VACUUM'); c.close(); res.download(f, `atreeni-${clock().date}.db`, () => fs.rm(f, () => {})); } catch (e) { fs.rm(f, () => {}); next(e); }

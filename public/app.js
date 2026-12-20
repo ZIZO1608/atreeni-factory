@@ -1,5 +1,6 @@
 import { MONTHS } from './ui.js';
-import { invoicePages, receiptPages, statementPages, reportPages, weekPages, toPdf } from './docs.js';
+import { invoicePages, receiptPages, statementPages, reportPages, weekPages, costPages, toPdf } from './docs.js';
+import { PARTS, costOf, costWorkbook, docTitle } from './cost.js';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)], app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const n = (x) => Math.round(x).toLocaleString('en-US'), num = (x) => `<span class="num">${n(x)}</span>`, qty = (x) => `<span class="num">${Number(x).toLocaleString('en-US', { maximumFractionDigits: 2 })}</span>`;
@@ -69,9 +70,22 @@ const askVoid = (what, path, done, hint = '') => sheet(`إلغاء ${what}`, `<p
 // ---------- sharing
 async function share(pages, name, text) {
   if (mem) return toast('بالنسخة الحقيقية بيطلع ملف PDF جاهز للواتساب');
-  const file = new File([toPdf(pages)], `${name}.pdf`, { type: 'application/pdf' });
-  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: name, text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('نزل الملف PDF');
+  return shareFile(new File([toPdf(pages)], `${name}.pdf`, { type: 'application/pdf' }), text, 'PDF');
+}
+// share to WhatsApp and the rest where the phone allows it, otherwise save the file
+async function shareFile(file, text, kind) {
+  if (mem) return toast(`بالنسخة الحقيقية بيطلع ملف ${kind} جاهز للواتساب`);
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: file.name, text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast(`نزل الملف ${kind}`);
+}
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+// the logo on the documents, as PNG bytes with its size, for the Excel file
+async function logoPng() {
+  try {
+    const src = ME.settings.logo || window.__logo || 'logo.png', img = new Image(); img.src = src; await img.decode();
+    const png = src.startsWith('data:') ? Uint8Array.from(atob(src.split(',')[1]), (c) => c.charCodeAt(0)) : new Uint8Array(await (await fetch(src)).arrayBuffer());   // data: links are read directly: the page may not fetch them
+    return png[1] === 0x50 && png[2] === 0x4e ? { png, w: img.naturalWidth, h: img.naturalHeight } : null;
+  } catch { return null; }
 }
 const papers = (pages) => pages.map((p) => `<img class="paper" alt="معاينة" src="${p.toDataURL('image/jpeg', .85)}">`).join('');
 const waPhone = (p) => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); else if (/^09\d{8}$/.test(d)) d = '963' + d.slice(1); return d.length >= 10 ? d : ''; };
@@ -272,10 +286,12 @@ const R = {
   },
   async rate() {
     const x = await get('/rate'); ME.rate = x;
-    return [`${top('سعر الدولار')}<section class="hero"><p>الدولار الواحد</p><div class="big">${x.rate ? mu(x.rate) : 'ما انحط لسه'}</div>${x.at ? `<p>آخر تحديث ${dt(x.at)}، ${x.source === 'auto' ? 'لحاله' : 'باليد'}</p>` : ''}<div class="tape"></div></section>
+    const st = window.__local ? null : await get('/rate/status').catch(() => null), L = st?.last;
+    const link = !st ? '' : `<div class="card" style="margin-top:12px"><b>خدمة السعر من الإنترنت</b>${!st.configured ? '<p class="mute">مو مربوطة. حط RATE_API_URL بـ Coolify وأعد النشر.</p>' : `<p class="mute">${esc(st.host)}، المكان بالجواب: <span class="num">${esc(st.field)}</span>${st.has_key ? '، المفتاح محطوط' : '، بلا مفتاح'}${st.multiplier !== 1 ? `، ضرب ×${st.multiplier}` : ''}، كل ${st.every_minutes} دقيقة</p>${L ? `<p class="${L.ok ? 'green' : 'red'}" style="margin-top:8px">${L.ok ? '✓' : '✗'} ${esc(L.message)}</p><small class="mute">آخر محاولة ${dt(L.at)} ${esc(L.at.slice(11, 16))}</small>` : '<p class="mute">لسه ما صارت محاولة.</p>'}`}</div>`;
+    return [`${top('سعر الدولار')}${link}<section class="hero"><p>الدولار الواحد</p><div class="big">${x.rate ? mu(x.rate) : 'ما انحط لسه'}</div>${x.at ? `<p>آخر تحديث ${dt(x.at)}، ${x.source === 'auto' ? 'لحاله' : 'باليد'}</p>` : ''}<div class="tape"></div></section>
       <form id="f" class="card" style="margin-top:12px" novalidate>${F('اكتب السعر بإيدك', 'rate', { money: 1, v: x.rate })}${S('التحديث', 'mode', [['auto', 'لحاله من الإنترنت'], ['manual', 'بإيدي بس']], x.mode)}<p class="hint">السعر الجديد للعمليات الجاية. الفواتير والدفعات القديمة بتضل على سعر يومها.</p><p class="err" role="alert"></p><button class="btn pri full">حفظ</button></form>${window.__local ? '' : '<button class="btn full" id="ref">جيب السعر هلق</button>'}<h2>الأسعار الماضية</h2><div class="list">${x.history.map((h) => `<div class="row"><span class="g"><b>${num(h.rate)}</b><small>${h.source === 'auto' ? 'لحاله' : 'باليد'}</small></span>${dt(h.day)}</div>`).join('') || '<p class="empty">ما في أسعار لسه.</p>'}</div>`, () => {
       const f = $('#f'); wire(f); f.addEventListener('submit', (e) => { e.preventDefault(); busy($('.btn.pri', f), $('.err', f), async () => { const v = read(f); ME.rate = await post('/rate', v.rate === x.rate ? { mode: v.mode } : v); toast('انحفظ السعر'); route(); }); });
-      if ($('#ref')) $('#ref').onclick = (e) => busy(e.currentTarget, null, async () => { const r = await post('/rate/refresh'); toast(r.applied ? 'تحدّث السعر' : 'وصل السعر بس ما تغيّر، شوف التنبيهات'); route(); });
+      if ($('#ref')) $('#ref').onclick = (e) => busy(e.currentTarget, null, async () => { const r = await post('/rate/refresh'); toast(r.message || (r.applied ? 'تحدّث السعر' : 'وصل السعر بس ما تغيّر'), !r.applied); route(); });
     }];
   },
   async weeks() {
@@ -303,12 +319,22 @@ const R = {
       <div class="card"><div class="sum"><span>المقبوض من الزباين</span><b>${ev(r.received)}</b></div><div class="sum"><span>عدد القطع</span><b>${qty(r.pieces)}</b></div><div class="sum"><span>ديون الزباين اليوم</span><b>${ev(r.receivable)}</b></div><div class="sum"><span>الصندوق اليوم</span><span style="text-align:end">${box2(r.cash).replace('</b><b>', '</b><br><b>')}</span></div></div><h2>المصاريف</h2><div class="card">${bars(r.categories, 'category', mx)}</div><h2>أكتر الزباين شغل</h2><div class="card">${bars(r.customers, 'name', mc)}</div><button class="btn tapeb full" id="sh">${ic('share')} التقرير PDF</button>`, () => { $('#ap').onclick = () => { const v = read(app); go(`#/reports/${v.from}/${v.to}`); }; $('#sh').onclick = (e) => busy(e.currentTarget, null, async () => share(await reportPages(r, ME.settings), `تقرير ${from} ${to}`, 'تقرير')); }];
   },
   async cost() {
-    const saved = await get('/cost-sheets'), parts = ['قص وخياطة', 'أمبلاج', 'طبع', 'اكسسوار', 'سحابات', 'عراوي', 'زرار', 'مصاريف تانية'];
+    const saved = await get('/cost-sheets'), parts = PARTS, two = (syp, us) => `${num(syp)} ل.س${us != null ? `<small class="mute" style="display:block;text-align:end">${mm(us * 100, 'USD')}</small>` : ''}`;
     const form = (d = {}) => `${F('اسم الموديل', 'name', { v: d.name })}<div class="g2">${F('وزن القماش (كغ)', 'kg', { dec: 1, v: d.kg })}${F('عدد القطع', 'pcs', { money: 1, v: d.pcs })}${F('سعر الكيلو ($)', 'usd', { dec: 1, v: d.usd })}${F('سعر الصرف', 'rate', { money: 1, v: d.rate || ME.rate.rate })}</div><h2 style="margin-top:4px">تكاليف القطعة الواحدة (ل.س)</h2><div class="g2">${parts.map((p, i) => F(p, 'c' + i, { money: 1, v: d['c' + i] })).join('')}</div>${F('نسبة الربح %', 'margin', { dec: 1, v: d.margin ?? 20 })}`;
-    return [`${top('حاسبة تكلفة القطعة')}<form id="f" class="card" novalidate><div id="in">${form()}</div><div class="sum"><span>قماش القطعة</span><b id="a"></b></div><div class="sum"><span>تكلفة القطعة</span><b id="b"></b></div><div class="sum t"><span>سعر البيع المقترح</span><span id="c"></span></div><div class="sum"><span>ربح الكمية كلها</span><b id="d"></b></div><p class="err" role="alert"></p><button class="btn pri full">احفظ الحسبة</button></form><h2>محفوظات</h2><div class="list">${saved.map((s) => `<div class="row"><button class="g" data-load="${s.id}" style="border:0;background:none;text-align:start;min-height:44px"><b>${esc(s.name)}</b><small>${dt(s.created_at)}</small></button><button class="btn danger" data-dc="${s.id}">احذف</button></div>`).join('') || '<p class="empty">الحسبات اللي بتحفظها بتطلع هون.</p>'}</div>`, () => {
-      let open = 0; const f = $('#f'), calc = () => { const v = read(f), cloth = v.pcs ? (v.kg * v.usd * v.rate) / v.pcs : 0, cost = cloth + parts.reduce((s, _, i) => s + v['c' + i], 0), price = cost * (1 + v.margin / 100); $('#a').innerHTML = num(cloth); $('#b').innerHTML = num(cost); $('#c').innerHTML = `${mu(price)}${v.rate ? ` <small class="mute">${mm((price / v.rate) * 100, 'USD')}</small>` : ''}`; $('#d').innerHTML = num((price - cost) * v.pcs); }; wire(f); calc(); f.addEventListener('input', calc);
+    const row = (s) => { const c = costOf(s.data); return `<div class="row"><label class="ck" style="min-height:44px"><input type="checkbox" data-pick="${s.id}" aria-label="اختار ${esc(s.name)}"></label><button class="g" data-load="${s.id}" style="border:0;background:none;text-align:start;min-height:44px"><b>${esc(s.name)}</b><small>${qty(c.pcs)} قطعة، سعر القطعة ${num(c.price)} ل.س${c.usd_of.price != null ? ` (${mm(c.usd_of.price * 100, 'USD')})` : ''} · ${dt(s.created_at)}</small></button><button class="btn danger" data-dc="${s.id}">احذف</button></div>`; };
+    return [`${top('حاسبة تكلفة القطعة')}<form id="f" class="card" novalidate><div id="in">${form()}</div><div class="sum"><span>قماش القطعة</span><span id="a"></span></div><div class="sum"><span>تكلفة القطعة</span><span id="b"></span></div><div class="sum t"><span>سعر البيع المقترح</span><span id="c"></span></div><div class="sum"><span>ربح القطعة</span><span id="e"></span></div><div class="sum"><span>ربح الكمية كلها</span><span id="d"></span></div><p class="err" role="alert"></p><button class="btn pri full">احفظ الحسبة</button></form>
+      <h2>محفوظات ${saved.length ? `<label class="ck" style="display:inline-flex;font-size:15px;font-weight:400;min-height:0"><input type="checkbox" id="all"> اختار الكل</label>` : ''}</h2><div class="list">${saved.map(row).join('') || '<p class="empty">الحسبات اللي بتحفظها بتطلع هون، وبتقدر تختار كذا وحدة وتطلعهم بملف واحد.</p>'}</div>
+      ${saved.length ? `<div class="card" id="exp"><b>طلّع ملف للمختارين</b><p class="mute" id="cnt">اختار حسبة أو أكتر من القائمة.</p>${S('لمين الملف؟', 'who', [['me', 'إلي: كل التكاليف والربح'], ['client', 'للزبون: بس الأسعار']], 'me')}<div class="btns"><button class="btn tapeb" id="pdf">PDF</button><button class="btn" id="xls">Excel</button></div></div>` : ''}`, () => {
+      let open = 0; const f = $('#f'), calc = () => { const c = costOf(read(f)), u = c.usd_of; $('#a').innerHTML = two(c.cloth, u.cloth); $('#b').innerHTML = two(c.cost, u.cost); $('#c').innerHTML = two(c.price, u.price); $('#e').innerHTML = two(c.profit, u.profit); $('#d').innerHTML = two(c.total_profit, u.total_profit); }; wire(f); calc(); f.addEventListener('input', calc);
       f.addEventListener('submit', (e) => { e.preventDefault(); busy($('.btn.pri', f), $('.err', f), async () => { const v = read(f); await (open ? put(`/cost-sheets/${open}`, { name: v.name, data: v }) : post('/cost-sheets', { name: v.name, data: v })); toast('انحفظت الحسبة'); route(); }); });
       $$('[data-load]').forEach((b) => { b.onclick = () => { open = Number(b.dataset.load); $('#in').innerHTML = form(saved.find((s) => s.id === open).data); $('.btn.pri', f).textContent = 'احفظ التعديل'; wire(f); calc(); scrollTo(0, 0); }; }); $$('[data-dc]').forEach((b) => { b.onclick = () => busy(b, null, async () => { await api('DELETE', `/cost-sheets/${b.dataset.dc}`); route(); }); });
+      if (!saved.length) return; wire($('#exp'));
+      const picked = () => $$('[data-pick]').filter((x) => x.checked).map((x) => saved.find((s) => s.id === Number(x.dataset.pick))).map((s) => costOf({ ...s.data, name: s.name }));
+      const count = () => { const k = picked().length; $('#cnt').textContent = k ? `مختار ${k} من ${saved.length}` : 'اختار حسبة أو أكتر من القائمة.'; $('#all').checked = k === saved.length; };
+      $$('[data-pick]').forEach((x) => x.addEventListener('change', count)); $('#all').addEventListener('change', (e) => { $$('[data-pick]').forEach((x) => { x.checked = e.target.checked; }); count(); });
+      const job = () => { const list = picked(); if (!list.length) throw new Error('اختار حسبة وحدة عالأقل من المحفوظات'); const client = $('[name=who]').value === 'client'; return { list, client, name: `${docTitle(client)} ${ME.today}` }; };
+      $('#pdf').onclick = (e) => busy(e.currentTarget, null, async () => { const j = job(); await share(await costPages(j.list, ME.settings, { client: j.client, today: ME.today }), j.name, docTitle(j.client)); });
+      $('#xls').onclick = (e) => busy(e.currentTarget, null, async () => { const j = job(); await shareFile(new File([costWorkbook(j.list, ME.settings, { client: j.client, today: ME.today, logo: await logoPng() })], `${j.name}.xlsx`, { type: XLSX }), docTitle(j.client), 'Excel'); });
     }];
   },
   async notifications() { const l = await get('/notifications'); return [`${top('التنبيهات')}<div class="list">${l.map((x) => `<a class="row" href="${esc(x.url)}"><span class="g"><b>${esc(x.title)} ${x.is_read ? '' : '<span class="tag amber">جديد</span>'}</b><small>${esc(x.body)}</small><small>${dt(x.created_at)}</small></span></a>`).join('') || '<p class="empty">ما في تنبيهات لسه. بتوصلك لما يتأخر زبون، أو يقرّب موعد تسليم، ومع ملخص كل أسبوع وشهر.</p>'}</div>`, () => { if (l.some((x) => !x.is_read)) post('/notifications/read').catch(() => {}); }]; },

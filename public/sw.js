@@ -1,4 +1,4 @@
-const V = 'atreeni-4', SHELL = ['./', 'styles.css', 'app.js', 'docs.js', 'ui.js', 'amount-words.js', 'logo.png'];
+const V = 'atreeni-5', SHELL = ['./', 'styles.css', 'app.js', 'docs.js', 'ui.js', 'cost.js', 'xlsx.js', 'amount-words.js', 'logo.png'];
 addEventListener('install', (e) => { skipWaiting(); e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL))); });
 addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== V).map((x) => caches.delete(x)))).then(() => clients.claim())));
 addEventListener('fetch', (e) => { const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api')) return;

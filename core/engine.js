@@ -85,9 +85,9 @@ export function createCore(db, clock) {
   /** A rate from the price service. A jump over 25% is held back for the owner to confirm, since it is usually a wrong unit or a broken answer. */
   function receiveRate(v) {
     const rate = Number(v); if (!(rate > 0 && rate < 1e9)) throw new AppError('السعر اللي وصل مو رقم');
-    if (settings().rate_mode !== 'auto') return { applied: false, notices: [] };
+    if (settings().rate_mode !== 'auto') return { applied: false, reason: 'manual', notices: [] };
     const l = rateNow();
-    if (l && Math.abs(rate / l - 1) > 0.25) return { applied: false, notices: notice(`rate:${today()}`, 'rate', 'سعر الدولار تغيّر كتير', `وصل سعر ${rate.toLocaleString('en-US')} والمسجل ${l.toLocaleString('en-US')}. ما غيّرناه، تأكد وعدّله بإيدك إذا صح`, '#/rate') };
+    if (l && Math.abs(rate / l - 1) > 0.25) return { applied: false, reason: 'jump', last: l, notices: notice(`rate:${today()}`, 'rate', 'سعر الدولار تغيّر كتير', `وصل سعر ${rate.toLocaleString('en-US')} والمسجل ${l.toLocaleString('en-US')}. ما غيّرناه، تأكد وعدّله بإيدك إذا صح`, '#/rate') };
     putRate(rate, 'auto'); return { applied: true, notices: [] };
   }
   const rateStale = () => { const i = rateInfo(); if (i.mode !== 'auto' || (i.at && Date.parse(stamp()) - Date.parse(i.at) < 864e5)) return []; return notice(`stale:${today()}`, 'rate', 'سعر الدولار ما تحدّث', 'صار له أكتر من يوم. عم نستعمل آخر سعر، وفيك تكتبه بإيدك', '#/rate'); };
